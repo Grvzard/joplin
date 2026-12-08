@@ -2,6 +2,7 @@ import shim from './shim';
 import time from './time';
 import Logger from '@joplin/utils/Logger';
 import { _ } from './locale';
+import JoplinError from './JoplinError';
 
 import { stringify } from 'query-string';
 const urlUtils = require('./urlUtils.js');
@@ -341,6 +342,11 @@ export default class OneDriveApi {
 			}
 
 			if (!response.ok) {
+				// File downloads may expose only the HTTP status text, without Graph's JSON error.
+				if (response.status === 404 && options.target === 'file' && method === 'GET' && shim.isNode()) {
+					throw new JoplinError(`OneDrive file not found: ${path}`, 'itemNotFound');
+				}
+
 				const errorResponseText = await response.text();
 				let errorResponse = null;
 

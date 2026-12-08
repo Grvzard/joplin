@@ -1,10 +1,11 @@
 import moment = require('moment');
-import { basicDelta, DeltaOptions, FileApi } from './file-api';
+import { basicDelta, DeltaOptions, FileApi, GetOptions, GetOptionsTarget } from './file-api';
 import { dirname, basename } from './path-utils';
 import shim from './shim';
 import { Buffer } from 'buffer';
 import { ltrimSlashes } from './path-utils';
 import OneDriveApi from './onedrive-api';
+import Setting from './models/Setting';
 
 interface OneDriveItem {
 	name: string;
@@ -24,10 +25,6 @@ interface ItemStat {
 interface ListOptions {
 	context?: string;
 	includeDirs?: boolean;
-}
-
-interface GetOptions {
-	target?: 'file';
 }
 
 interface PutOptions {
@@ -148,12 +145,25 @@ export default class FileApiDriverOneDrive {
 	public async get(path: string, options: GetOptions = null) {
 		if (!options) options = {};
 
+		const contentPath = `${this.makePath_(path)}:/content`;
 		try {
-			if (options.target === 'file') {
-				const response = await this.api_.exec('GET', `${this.makePath_(path)}:/content`, null, null, options);
-				return response;
+			if (options.target === GetOptionsTarget.File) {
+				if (!shim.isNode()) return await this.api_.exec('GET', contentPath, null, null, options);
+				if (!options.path) throw new Error('OneDrive download path is missing');
+				const tempDir = `${Setting.value('tempDir')}/onedrive`;
+				const downloadPath = `${tempDir}/${basename(options.path)}.download`;
+				const fs = shim.fsDriver();
+				await fs.mkdir(tempDir);
+				try {
+					await fs.unlink(downloadPath);
+					const response = await this.api_.exec('GET', contentPath, null, null, { ...options, path: downloadPath });
+					await fs.rename(downloadPath, options.path);
+					return { ...response, path: options.path };
+				} finally {
+					await fs.unlink(downloadPath);
+				}
 			} else {
-				const content = await this.api_.execText('GET', `${this.makePath_(path)}:/content`);
+				const content = await this.api_.execText('GET', contentPath);
 				return content;
 			}
 		} catch (error) {

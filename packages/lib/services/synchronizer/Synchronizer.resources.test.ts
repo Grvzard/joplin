@@ -96,7 +96,7 @@ describe('Synchronizer.resources', () => {
 		expect(fileContentEqual(resourcePath1, resourcePath1_2)).toBe(true);
 	});
 
-	it('should handle resource download errors', async () => {
+	it.each([false, true])('should handle resource download errors (missing on target: %s)', async missingOnTarget => {
 		while (insideBeforeEach) await time.msleep(500);
 
 		const folder1 = await Folder.save({ title: 'folder1' });
@@ -108,20 +108,23 @@ describe('Synchronizer.resources', () => {
 		await switchClient(2);
 
 		await synchronizerStart();
+		const localPath = Resource.fullPath(resource1);
+		await shim.fsDriver().writeFile(localPath, 'existing attachment', 'utf8');
 
-		const fetcher = new ResourceFetcher(() => {
-			return {
-			// Simulate a failed download
-				get: () => { return new Promise<void>((_resolve, reject) => { reject(new Error('did not work')); }); },
-			};
-		});
+		const fetcher = new ResourceFetcher(() => ({
+			get: async (): Promise<null> => {
+				if (missingOnTarget) return null;
+				throw new Error('did not work');
+			},
+		}));
 		fetcher.queueDownload_(resource1.id);
 		await fetcher.waitForAllFinished();
 
 		resource1 = await Resource.load(resource1.id);
 		const ls = await Resource.localState(resource1);
 		expect(ls.fetch_status).toBe(Resource.FETCH_STATUS_ERROR);
-		expect(ls.fetch_error).toBe('did not work');
+		expect(ls.fetch_error).toBe(missingOnTarget ? `Resource not found: ${resource1.id}` : 'did not work');
+		expect(await shim.fsDriver().readFile(localPath, 'utf8')).toBe('existing attachment');
 	});
 
 	it('should set the resource file size if it is missing', async () => {

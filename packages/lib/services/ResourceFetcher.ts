@@ -188,8 +188,8 @@ export default class ResourceFetcher extends BaseService {
 		this.eventEmitter_.emit('downloadStarted', { id: resource.id });
 
 		try {
-			await fileApi.get(remoteResourceContentPath, { path: localResourceContentPath, target: GetOptionsTarget.File });
-			if (!(await shim.fsDriver().exists(localResourceContentPath))) throw new Error(`Resource not found: ${resource.id}`);
+			const response = await fileApi.get(remoteResourceContentPath, { path: localResourceContentPath, target: GetOptionsTarget.File });
+			if (response === null || !(await shim.fsDriver().exists(localResourceContentPath))) throw new Error(`Resource not found: ${resource.id}`);
 
 			await Resource.setLocalState(resource, { fetch_status: Resource.FETCH_STATUS_DONE });
 			this.logger().debug(`ResourceFetcher: Resource downloaded: ${resource.id}`);

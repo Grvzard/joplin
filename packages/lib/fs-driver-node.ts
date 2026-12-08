@@ -82,6 +82,10 @@ export default class FsDriverNode extends FsDriverBase {
 		return fs.pathExists(path);
 	}
 
+	public override async rename(source: string, dest: string) {
+		await fs.rename(source, dest);
+	}
+
 	public async mkdir(path: string) {
 		// Note that mkdirp() does not throw an error if the directory
 		// could not be created. This would make the synchroniser to

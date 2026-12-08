@@ -107,15 +107,12 @@ export default class FileApiDriverMemory {
 		if (!item) return Promise.resolve(null);
 		if (item.isDir) return Promise.reject(new Error(`${path} is a directory, not a file`));
 
-		let output = null;
 		if (options.target === 'file') {
 			await fs.writeFile(options.path, Buffer.from(item.content, 'base64'));
-		} else {
-			const content = this.decodeContent_(item.content);
-			output = Promise.resolve(content);
+			return undefined;
 		}
 
-		return output;
+		return this.decodeContent_(item.content);
 	}
 
 	public async mkdir(path: string) {
