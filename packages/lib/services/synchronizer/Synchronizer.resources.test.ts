@@ -335,7 +335,7 @@ describe('Synchronizer.resources', () => {
 		expect((await Note.all()).length).toBe(1);
 	});
 
-	it('should handle resource conflicts if a resource is changed locally but deleted remotely', async () => {
+	it.each([false, true])('should preserve a local resource changed before remote deletion (stale size: %s)', async staleSize => {
 		{
 			const tempFile = tempFilePath('txt');
 			await shim.fsDriver().writeFile(tempFile, '1234', 'utf8');
@@ -366,6 +366,13 @@ describe('Synchronizer.resources', () => {
 		{
 			const originalResource = (await Resource.all())[0];
 			await Resource.save({ id: originalResource.id, title: 'modified resource' });
+			const expectedContent = staleSize ? 'complete updated version' : '1234';
+			if (staleSize) {
+				const tempFile = tempFilePath('txt');
+				await shim.fsDriver().writeFile(tempFile, expectedContent, 'utf8');
+				await Resource.updateResourceBlobContent(originalResource.id, tempFile);
+				await Resource.setFileSizeOnly(originalResource.id, originalResource.size);
+			}
 			await synchronizerStart(); // CONFLICT
 
 			const deletedResource = await Resource.load(originalResource.id);
@@ -376,6 +383,47 @@ describe('Synchronizer.resources', () => {
 			const conflictResource = allResources[0];
 			expect(originalResource.id).not.toBe(conflictResource.id);
 			expect(conflictResource.title).toBe('modified resource');
+			expect(await Resource.resourceBlobContent(conflictResource.id, 'utf8')).toBe(expectedContent);
+		}
+	});
+
+	it.each([false, true])('should copy a pending conflict attachment only if a local file exists (local file: %s)', async hasLocalFile => {
+		const note = await Note.save({ title: 'note' });
+		await shim.attachFileToNote(note, `${supportDir}/sample.txt`);
+		const resource = (await Resource.all())[0];
+		await synchronizerStart();
+
+		await switchClient(2);
+		await synchronizerStart();
+		if (hasLocalFile) {
+			await resourceFetcher().startAndWait();
+			await switchClient(1);
+			await Resource.save({ id: resource.id, title: 'metadata update' });
+			await synchronizerStart();
+			await switchClient(2);
+			await synchronizerStart();
+		}
+		expect((await Resource.localState(resource.id)).fetch_status).toBe(Resource.FETCH_STATUS_IDLE);
+
+		await switchClient(1);
+		await Resource.delete(resource.id);
+		await synchronizerStart();
+
+		await switchClient(2);
+		await BaseItem.forceSync(resource.id);
+		await synchronizerStart();
+
+		expect(await Resource.fetchStatuses([resource.id])).toHaveLength(0);
+		const conflictNotes = (await Note.all()).filter(candidate => candidate.id !== note.id);
+		const resources = await Resource.all();
+		if (!hasLocalFile) {
+			expect(resources).toHaveLength(0);
+			expect(conflictNotes).toHaveLength(0);
+		} else {
+			expect(resources).toHaveLength(1);
+			expect(conflictNotes).toHaveLength(1);
+			expect(await Note.linkedResourceIds(conflictNotes[0].body)).toEqual([resources[0].id]);
+			expect(await shim.fsDriver().readFile(Resource.fullPath(resources[0]), 'utf8')).toBe('just testing');
 		}
 	});
 

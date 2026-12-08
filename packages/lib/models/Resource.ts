@@ -470,31 +470,36 @@ export default class Resource extends BaseItem {
 		resourceId: string,
 		// Overrides property values in the duplicate resource.
 		propertyOverrides: ResourceEntity = {},
+		requireSourceFile = false,
 	): Promise<ResourceEntity> {
 		const resource = await Resource.load(resourceId);
+		if (requireSourceFile && !resource) return null;
 		const localState = await Resource.localState(resource);
+		const fs = this.fsDriver();
+		const sourcePath = Resource.fullPath(resource);
+		const stat = await fs.stat(sourcePath);
 
-		let newResource: ResourceEntity = { ...resource };
-		delete newResource.id;
+		if (requireSourceFile && (!stat || stat.isDirectory())) return null;
+
+		const newResource: ResourceEntity = { ...resource };
 		delete newResource.is_shared;
 		delete newResource.share_id;
-		newResource = await Resource.save({
-			...newResource,
-			...propertyOverrides,
-		});
-
+		Object.assign(newResource, propertyOverrides, { id: this.generateUuid() });
+		const newPath = Resource.fullPath(newResource);
 		const newLocalState = { ...localState };
-		newLocalState.resource_id = newResource.id;
 		delete newLocalState.id;
 
-		await Resource.setLocalState(newResource, newLocalState);
-
-		const sourcePath = Resource.fullPath(resource);
-		if (await this.fsDriver().exists(sourcePath)) {
-			await this.fsDriver().copy(sourcePath, Resource.fullPath(newResource));
+		try {
+			if (stat) await fs.copy(sourcePath, newPath);
+			return await Resource.save(newResource, {
+				isNew: true,
+				nextQueries: Resource.setLocalStateQueries(newResource, newLocalState),
+			});
+		} catch (error) {
+			await fs.remove(newPath);
+			if (requireSourceFile && error.code === 'ENOENT') return null;
+			throw error;
 		}
-
-		return newResource;
 	}
 
 	public static async resourceConflictFolderId(): Promise<string> {
@@ -530,9 +535,13 @@ export default class Resource extends BaseItem {
 	}
 
 	public static async createConflictResourceNote(resource: ResourceEntity) {
-		const Note = this.getClass('Note');
-		const conflictResource = await Resource.duplicateResource(resource.id);
+		const conflictResource = await Resource.duplicateResource(resource.id, {}, true);
+		if (!conflictResource) {
+			this.logger().warn(`Skipping attachment conflict copy because the source file is missing: ${resource.id}`);
+			return;
+		}
 
+		const Note = this.getClass('Note');
 		await Note.save({
 			title: _('Attachment conflict: "%s"', resource.title),
 			body: _('There was a [conflict](%s) on the attachment below.\n\n%s', 'https://joplinapp.org/help/apps/conflict', Resource.markupTag(conflictResource)),
